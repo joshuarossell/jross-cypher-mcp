@@ -1,0 +1,90 @@
+# Mini eval. Grading compares the gold query's result set with result sets returned by
+# the model's tool calls (order-insensitive, extra columns allowed). Query strings are
+# never compared.
+- id: q01
+  difficulty: easy
+  question: How many user accounts are in the domain?
+  gold_cypher: MATCH (u:User) RETURN count(u) AS users
+
+- id: q02
+  difficulty: easy
+  question: Which computers are domain controllers?
+  gold_cypher: |
+    MATCH (c:Computer)-[:MemberOf]->(:Group {name: 'DOMAIN CONTROLLERS@CORP.LOCAL'})
+    RETURN c.name AS name
+
+- id: q03
+  difficulty: easy
+  question: Which enabled user accounts are Kerberoastable?
+  gold_cypher: |
+    MATCH (u:User) WHERE u.enabled = true AND u.hasspn = true
+    RETURN u.name AS name
+
+- id: q04
+  difficulty: easy
+  question: Which users are direct members of the Domain Admins group?
+  gold_cypher: |
+    MATCH (u:User)-[:MemberOf]->(:Group {name: 'DOMAIN ADMINS@CORP.LOCAL'})
+    RETURN u.name AS name
+
+- id: q05
+  difficulty: medium
+  question: Which users are members of Domain Admins, either directly or through nested groups?
+  gold_cypher: |
+    MATCH (u:User)-[:MemberOf*1..]->(:Group {name: 'DOMAIN ADMINS@CORP.LOCAL'})
+    RETURN DISTINCT u.name AS name
+
+- id: q06
+  difficulty: medium
+  question: Which users have a session on the computer WS-FIN-07?
+  gold_cypher: |
+    MATCH (:Computer {name: 'WS-FIN-07.CORP.LOCAL'})-[:HasSession]->(u:User)
+    RETURN u.name AS name
+
+- id: q07
+  difficulty: medium
+  question: Which computers can SVC_SQL administer, directly or through group membership?
+  gold_cypher: |
+    MATCH (:User {name: 'SVC_SQL@CORP.LOCAL'})-[:MemberOf*0..]->()-[:AdminTo]->(c:Computer)
+    RETURN DISTINCT c.name AS name
+
+- id: q08
+  difficulty: medium
+  question: Which group has the most direct members, and how many members does it have?
+  gold_cypher: |
+    MATCH (m)-[:MemberOf]->(g:Group)
+    RETURN g.name AS name, count(m) AS members ORDER BY members DESC LIMIT 1
+
+- id: q09
+  difficulty: hard
+  question: What is the shortest attack path from CJONES to the Domain Admins group? List the nodes in order.
+  gold_cypher: |
+    MATCH (s:User {name: 'CJONES@CORP.LOCAL'}), (g:Group {name: 'DOMAIN ADMINS@CORP.LOCAL'})
+    MATCH p = allShortestPaths((s)-[*1..10]->(g))
+    RETURN [n IN nodes(p) | n.name] AS path
+
+- id: q10
+  difficulty: hard
+  question: Which users that are not already members of Domain Admins (directly or through nested groups) have an attack path to the Domain Admins group?
+  gold_cypher: |
+    MATCH (g:Group {name: 'DOMAIN ADMINS@CORP.LOCAL'})
+    MATCH (u:User) WHERE NOT (u)-[:MemberOf*1..]->(g)
+    MATCH p = shortestPath((u)-[*1..10]->(g))
+    RETURN DISTINCT u.name AS name
+
+- id: q11
+  difficulty: hard
+  question: Which users, directly or through group membership, own or have write access to a GPO that is linked to the OU containing the domain controllers?
+  gold_cypher: |
+    MATCH (gpo:GPO)-[:GPLink]->(ou:OU)-[:Contains*1..]->(dc:Computer)-[:MemberOf]->
+          (:Group {name: 'DOMAIN CONTROLLERS@CORP.LOCAL'})
+    MATCH (u:User)-[:MemberOf*0..]->()-[:Owns|GenericAll|GenericWrite|WriteDacl]->(gpo)
+    RETURN DISTINCT u.name AS name
+
+- id: q12
+  difficulty: hard
+  question: Which Kerberoastable users have local admin rights on a domain controller, directly or through group membership?
+  gold_cypher: |
+    MATCH (u:User {enabled: true, hasspn: true})-[:MemberOf*0..]->()-[:AdminTo]->(c:Computer)
+          -[:MemberOf]->(:Group {name: 'DOMAIN CONTROLLERS@CORP.LOCAL'})
+    RETURN DISTINCT u.name AS name

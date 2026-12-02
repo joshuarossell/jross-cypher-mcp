@@ -24,6 +24,8 @@ ALLOWED = [
     "/* CREATE (x) */ MATCH (n) RETURN n",
     "MATCH p = shortestPath((a:User)-[*1..6]->(b:Group)) RETURN p",
     "EXPLAIN MATCH (n) RETURN n",
+    # common variable names that are also admin keywords (regression: 'start')
+    "MATCH (start:User), (stop:Group) WITH start, stop RETURN start.name, stop.name",
 ]
 
 REJECTED = [
@@ -71,7 +73,8 @@ def test_multiple_statements(q):
     assert not validate_cypher(q).ok
 
 
-@pytest.mark.parametrize("q", ["", "   ", "SHOW DATABASES", "RETURN apoc.version()",
+@pytest.mark.parametrize("q", ["", "   ", "SHOW DATABASES", "START DATABASE neo4j",
+                               "STOP DATABASE neo4j", "TERMINATE TRANSACTIONS 'x'", "RETURN apoc.version()",
                                "MATCH (n) RETURN apoc.cypher.runFirstColumn('x', {})"])
 def test_misc_rejects(q):
     assert not validate_cypher(q).ok

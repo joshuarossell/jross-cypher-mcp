@@ -225,7 +225,12 @@ async def run_question(session: ClientSession, llm: OpenAI, tools: list[dict], m
             except json.JSONDecodeError:
                 args = None
             t_tool = time.perf_counter()
-            if args is None:
+            offered = {t["function"]["name"] for t in tools}
+            if c.function.name not in offered:
+                payload = {"ok": False, "error_type": "unknown_tool",
+                           "message": f"Tool '{c.function.name}' is not available. "
+                                      f"Available: {sorted(offered)}"}
+            elif args is None:
                 payload = {"ok": False, "error_type": "bad_arguments",
                            "message": "Tool arguments were not valid JSON."}
             else:

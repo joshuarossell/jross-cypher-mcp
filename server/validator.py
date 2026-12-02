@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 FORBIDDEN = [
     "CREATE", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "FOREACH",
     "LOAD", "CALL",
-    # extra admin / side-effect keywords
-    "ALTER", "GRANT", "REVOKE", "DENY", "RENAME", "USE", "START", "STOP",
-    "TERMINATE", "PROFILE", "FINISH",
+    # extra admin / side-effect keywords. (START/STOP/TERMINATE/SHOW admin commands are
+    # only valid as the first token, which ALLOWED_START already rejects; listing them
+    # here caused false positives on common variable names like `start`.)
+    "ALTER", "GRANT", "REVOKE", "DENY", "RENAME", "USE", "PROFILE", "FINISH",
 ]
 ALLOWED_START = {"MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN", "EXPLAIN"}
 MAX_QUERY_CHARS = 4000
