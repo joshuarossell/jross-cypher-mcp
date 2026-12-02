@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cypher-mcp": {
+      "command": "C:\PATH\TO\jross-cypher-mcp\.venv\Scripts\python.exe",
+      "args": ["C:\PATH\TO\jross-cypher-mcp\server\cypher_server.py"]
+    }
+  }
+}
