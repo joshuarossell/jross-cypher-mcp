@@ -61,6 +61,15 @@ python -m client.chat --model small --mode freeform -q "Which enabled users are 
 * Every run is appended to `logs/runs.jsonl` (question, tool calls, queries, results,
   errors, latency, token usage).
 
+### Evaluation
+```powershell
+python -m eval.run_eval --check-gold     # print gold result sets (no LLM)
+python -m eval.run_eval                  # 12 questions x 2 models x 2 modes (sequential, ~20-40 min on Groq free tier)
+python -m eval.run_eval --grade eval\results\run_YYYYMMDD_HHMMSS.jsonl   # re-grade without LLM calls
+```
+Results: `eval\results\run_*.jsonl` (one record per run) and `eval\results\summary.md`.
+Grading compares result sets (order-insensitive), never query strings.
+
 ### Claude Desktop
 See `docs/claude_desktop_config.json`. Replace `C:\PATH\TO\jross-cypher-mcp` with
 your project path and merge it into `%APPDATA%\Claude\claude_desktop_config.json`.

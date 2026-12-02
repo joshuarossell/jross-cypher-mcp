@@ -169,9 +169,15 @@ async def run_question(session: ClientSession, llm: OpenAI, tools: list[dict], m
     bad_tool_retries = 0
     for it in range(max_iters + 1):
         force_final = it == max_iters
+        if force_final:
+            # gpt-oss may still emit a tool call under tool_choice="none" (Groq 400
+            # tool_use_failed), so the final round sends no tools and asks for an answer.
+            messages.append({"role": "user", "content":
+                             "Tool budget exhausted. Answer the original question now using "
+                             "only the tool results above; say what is uncertain."})
         kw = dict(model=model, messages=messages, temperature=0)
-        if tools:
-            kw.update(tools=tools, tool_choice="none" if force_final else "auto")
+        if tools and not force_final:
+            kw.update(tools=tools, tool_choice="auto")
         condense_history(messages, KEEP_FULL_TOOL_RESULTS)
         t_llm = time.perf_counter()
         try:
@@ -308,6 +314,8 @@ def main() -> int:
     ap.add_argument("--max-iters", type=int, default=6, help="max tool-call rounds")
     ap.add_argument("--log", default=str(DEFAULT_LOG), help="JSONL log path")
     args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):  # model output contains unicode; cp1252 pipes crash
+        stream.reconfigure(encoding="utf-8", errors="replace")
     return asyncio.run(amain(args))
 
 

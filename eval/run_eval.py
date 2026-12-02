@@ -8,11 +8,16 @@
 Runs are sequential. Configs are interleaved per question so each model's Groq
 token-per-minute window recovers while the other model runs.
 
-Grading (primary = result_match): a run is correct if ANY successful tool result in
-the run, projected onto some ordered subset of its columns, equals the gold result set
-(order-insensitive). A single row holding a list also matches a one-column gold set.
-Secondary = answer_mentions: every gold value appears in the final answer text (only
-for gold sets of <= 15 values).
+Grading. A tool result "matches" if, projected onto some ordered subset of its columns,
+it equals the gold result set (order-insensitive; a single row holding a list also
+matches a one-column gold set).
+- result_match (PRIMARY): the LAST successful data-returning tool call matches and the
+  final answer is non-empty. (An earlier "ANY call" rule over-credited runs that found
+  the right rows, then kept querying and answered wrongly or not at all.)
+- result_match_any (lenient): any successful tool call matches.
+- answer_mentions: every gold value appears in the final answer text (gold sets of
+  <= 15 values only). Credits correct answers that were assembled from several tool
+  results, but does not penalise extra names.
 """
 from __future__ import annotations
 
@@ -121,12 +126,18 @@ def answer_mentions(answer: str | None, gold: set[tuple]) -> bool | None:
     if not vals or len(vals) > 15:
         return None
     a = (answer or "").upper()
+    for ch in "‐‑‒–—−":  # model often emits unicode hyphens
+        a = a.replace(ch, "-")
     return all(str(v) in a for v in vals)
 
 
 def grade(rec: dict, gold: set[tuple]) -> dict:
-    match = any(rows_match(payload_to_rows(tc["name"], tc["result"]), gold)
-                for tc in rec["tool_calls"])
+    data_calls = [tc for tc in rec["tool_calls"]
+                  if tc["name"] != "get_schema" and isinstance(tc["result"], dict)
+                  and tc["result"].get("ok")]
+    matches = [rows_match(payload_to_rows(tc["name"], tc["result"]), gold)
+               for tc in data_calls]
+    answered = bool((rec.get("final_answer") or "").strip()) and         not (rec.get("final_answer") or "").startswith("[LLM error")
     cy = [tc for tc in rec["tool_calls"] if tc["name"] == "run_cypher"]
     halluc = 0
     for tc in cy:
@@ -134,7 +145,9 @@ def grade(rec: dict, gold: set[tuple]) -> dict:
         labels, rels = extract_labels_and_types(q)
         if labels - KNOWN_LABELS or rels - KNOWN_RELS:
             halluc += 1
-    return {"result_match": match, "answer_mentions": answer_mentions(rec["final_answer"], gold),
+    return {"result_match": bool(matches) and matches[-1] and answered,
+            "result_match_any": any(matches), "answered": answered,
+            "answer_mentions": answer_mentions(rec["final_answer"], gold),
             "cypher_calls": len(cy), "invalid_queries": sum(1 for tc in cy if not tc["ok"]),
             "hallucinated_queries": halluc,
             "llm_errors": sum(1 for e in rec["errors"] if not e["type"].startswith("rate_limit")),
@@ -158,10 +171,12 @@ def summarize(recs: list[dict], questions: list[dict], out_md: Path, src: Path) 
          "Both models are reasoning models (gpt-oss); latency includes reasoning tokens "
          "and Groq free-tier 429 back-off waits (shown separately).\n",
          "## Accuracy and error rates by configuration\n",
-         "| model | mode | result-set acc | " + " | ".join(f"{l} acc" for l in levels) +
-         " | answer-mentions acc | invalid-query rate | hallucinated label/rel rate | "
+         "| model | mode | result-set acc (last call) | " +
+         " | ".join(f"{l} acc" for l in levels) +
+         " | result-set acc (any call) | answer-mentions acc | empty answers "
+         "| invalid-query rate | hallucinated label/rel rate | "
          "avg latency (s) | avg latency excl. 429 waits (s) | avg tool calls | LLM errors |",
-         "|---" * 13 + "|"]
+         "|---" * 15 + "|"]
     for (model, mode), rs in sorted(by_cfg.items()):
         g = [r["grade"] for r in rs]
         n = len(rs)
@@ -175,7 +190,9 @@ def summarize(recs: list[dict], questions: list[dict], out_md: Path, src: Path) 
         lat = sum(r["latency_s"] for r in rs) / n
         wait = sum(sum(e.get("wait_s", 0) for e in r["errors"]) for r in rs) / n
         L.append(f"| {model} | {mode} | {acc}/{n} ({pct(acc, n)}) | " + " | ".join(lv) +
-                 f" | {sum(am)}/{len(am)} ({pct(sum(am), len(am))}) "
+                 f" | {sum(x['result_match_any'] for x in g)}/{n} "
+                 f"| {sum(am)}/{len(am)} ({pct(sum(am), len(am))}) "
+                 f"| {sum(not x['answered'] for x in g)} "
                  f"| {sum(x['invalid_queries'] for x in g)}/{cq} "
                  f"({pct(sum(x['invalid_queries'] for x in g), cq)}) "
                  f"| {sum(x['hallucinated_queries'] for x in g)}/{cq} "
@@ -185,7 +202,7 @@ def summarize(recs: list[dict], questions: list[dict], out_md: Path, src: Path) 
                  f"| {sum(x['llm_errors'] for x in g)} |")
     L += ["", "Invalid-query and hallucination rates are per `run_cypher` call "
           "(n/a in curated mode when no Cypher was written).\n",
-          "## Per-question result (✓ = result-set match)\n"]
+          "## Per-question result: ✓ = last-call result-set match; (✓) = matched only on an earlier call; ✗ = no match; +A = answer mentions all gold values\n"]
     cfgs = sorted(by_cfg)
     L.append("| id | difficulty | " + " | ".join(f"{m.split('/')[-1]} {md}" for m, md in cfgs)
              + " |")
@@ -195,7 +212,12 @@ def summarize(recs: list[dict], questions: list[dict], out_md: Path, src: Path) 
         cells = []
         for c in cfgs:
             r = idx.get((q["id"], *c))
-            cells.append("—" if r is None else ("✓" if r["grade"]["result_match"] else "✗"))
+            if r is None:
+                cells.append("—")
+                continue
+            g = r["grade"]
+            c0 = "✓" if g["result_match"] else "(✓)" if g["result_match_any"] else "✗"
+            cells.append(c0 + (" +A" if g["answer_mentions"] else ""))
         L.append(f"| {q['id']} | {q['difficulty']} | " + " | ".join(cells) + " |")
     L += ["", "## Questions\n"] + [f"- **{q['id']}** ({q['difficulty']}): {q['question']}"
                                     for q in questions]

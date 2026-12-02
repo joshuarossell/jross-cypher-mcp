@@ -10,7 +10,7 @@ between runs.
 cd C:\PATH\TO\jross-cypher-mcp
 .\.venv\Scripts\Activate.ps1
 python data\check_connection.py          # expect: Node count in 'neo4j': 153
-python -m pytest server -q               # expect: 45 passed
+python -m pytest server -q               # expect: 49 passed
 ```
 Neo4j Desktop must show the DBMS as *Started*. If the node count is wrong, reload
 the graph with `python data\generate_graph.py --yes`.
