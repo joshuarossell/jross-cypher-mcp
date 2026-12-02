@@ -20,6 +20,20 @@ the graph with `python data\generate_graph.py --yes`.
 > backoff working. Leave ~30 s between questions. Both models are *reasoning*
 > models: latency includes hidden reasoning tokens.
 
+## Option: run the demo from the local UI
+
+```powershell
+python -m web.app          # leave running; open http://127.0.0.1:8000
+```
+- **Ask tab**: the preset buttons load questions 1–6 below with the right model and
+  mode. The right panel shows each MCP tool call, its Cypher, and its status.
+- **Direct run_cypher tab**: one-click presets for *write → blocked*, *CALL → blocked*,
+  *keyword in string → allowed*, *comment trick → blocked*, *hallucinated label →
+  warning*. Needs Neo4j only, no internet. Use it for the security segment.
+- **Recorded runs tab**: replays any logged run, including all 48 eval runs. This is the
+  fallback if the wifi or Groq fails.
+The CLI commands below remain the fallback if the UI misbehaves.
+
 ## 1. Easy lookup (tool discovery + schema grounding)
 
 ```powershell

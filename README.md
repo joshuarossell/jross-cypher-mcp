@@ -61,6 +61,15 @@ python -m client.chat --model small --mode freeform -q "Which enabled users are 
 * Every run is appended to `logs/runs.jsonl` (question, tool calls, queries, results,
   errors, latency, token usage).
 
+### Local demo UI
+```powershell
+python -m web.app        # open http://127.0.0.1:8000  (Ctrl+C to stop)
+```
+Three tabs: **Ask** (same agent loop as the CLI, shows every MCP tool call and its
+Cypher), **Direct run_cypher** (no LLM: shows the validator allowing and blocking
+queries), and **Recorded runs** (replays logged CLI/UI/eval runs, works offline).
+Binds to 127.0.0.1 only.
+
 ### Evaluation
 ```powershell
 python -m eval.run_eval --check-gold     # print gold result sets (no LLM)
