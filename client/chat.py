@@ -35,7 +35,8 @@ MODEL_ALIASES = {
 }
 FREEFORM_TOOLS = {"get_schema", "run_cypher"}  # curated mode = every tool the server offers
 DEFAULT_LOG = ROOT / "logs" / "runs.jsonl"
-MAX_TOOL_RESULT_CHARS = 12000
+MAX_TOOL_RESULT_CHARS = 6000
+KEEP_FULL_TOOL_RESULTS = 2  # older tool results are condensed to save tokens (Groq TPM limits)
 
 SYSTEM_PROMPT = """You are Cypher-MCP, a security analyst assistant for attack-path analysis \
 over a synthetic Active Directory graph (BloodHound-style) stored in Neo4j.
@@ -100,6 +101,27 @@ def make_llm() -> OpenAI:
     return OpenAI(api_key=key, base_url=GROQ_BASE_URL, max_retries=0, timeout=90)
 
 
+class RequestTooLarge(Exception):
+    pass
+
+
+def condense_history(messages: list, keep: int) -> int:
+    """Replace all but the last `keep` tool results with a short stub. Returns #condensed."""
+    idx = [i for i, m in enumerate(messages) if m["role"] == "tool"
+           and not m["content"].startswith('{"condensed"')]
+    n = 0
+    for i in idx[:max(0, len(idx) - keep)]:
+        try:
+            d = json.loads(messages[i]["content"])
+            info = {k: d.get(k) for k in ("ok", "error_type", "row_count") if k in d}
+        except json.JSONDecodeError:
+            info = {}
+        messages[i]["content"] = json.dumps({"condensed": "older tool result removed to "
+                                             "save tokens; re-run if needed", **info})
+        n += 1
+    return n
+
+
 def chat_with_backoff(llm: OpenAI, log_errors: list, max_attempts: int = 7, **kw):
     delay = 2.0
     for attempt in range(1, max_attempts + 1):
@@ -119,6 +141,8 @@ def chat_with_backoff(llm: OpenAI, log_errors: list, max_attempts: int = 7, **kw
             time.sleep(delay)
             delay = min(delay * 2, 60)
         except APIStatusError as e:
+            if e.status_code == 413:
+                raise RequestTooLarge(str(e)[:300]) from e
             if isinstance(e, BadRequestError) or e.status_code < 500:
                 raise
             log_errors.append({"type": f"http_{e.status_code}", "attempt": attempt})
@@ -148,9 +172,16 @@ async def run_question(session: ClientSession, llm: OpenAI, tools: list[dict], m
         kw = dict(model=model, messages=messages, temperature=0)
         if tools:
             kw.update(tools=tools, tool_choice="none" if force_final else "auto")
+        condense_history(messages, KEEP_FULL_TOOL_RESULTS)
         t_llm = time.perf_counter()
         try:
-            resp = chat_with_backoff(llm, rec["errors"], **kw)
+            try:
+                resp = chat_with_backoff(llm, rec["errors"], **kw)
+            except RequestTooLarge as e:
+                rec["errors"].append({"type": "request_too_large_413", "msg": str(e)[:200]})
+                if not condense_history(messages, 1):
+                    raise
+                resp = chat_with_backoff(llm, rec["errors"], **kw)
         except BadRequestError as e:
             body = getattr(e, "body", None) or {}
             code = (body.get("error", body) or {}).get("code") if isinstance(body, dict) else None
@@ -164,9 +195,13 @@ async def run_question(session: ClientSession, llm: OpenAI, tools: list[dict], m
                 continue
             rec["final_answer"] = f"[LLM error: {code or 'bad request'}]"
             break
-        except RuntimeError as e:
-            rec["errors"].append({"type": "llm_failed", "msg": str(e)})
-            rec["final_answer"] = "[LLM error: retries exhausted]"
+        except RequestTooLarge as e:
+            rec["errors"].append({"type": "request_too_large_413", "msg": str(e)[:200]})
+            rec["final_answer"] = "[LLM error: request exceeds Groq token-per-minute limit]"
+            break
+        except Exception as e:  # noqa: BLE001  (retries exhausted, unexpected API errors)
+            rec["errors"].append({"type": "llm_failed", "msg": f"{type(e).__name__}: {e}"[:300]})
+            rec["final_answer"] = f"[LLM error: {type(e).__name__}]"
             break
         rec["llm_latency_s"] += time.perf_counter() - t_llm
         rec["iterations"] = it + 1
@@ -214,7 +249,7 @@ async def run_question(session: ClientSession, llm: OpenAI, tools: list[dict], m
                 print(f"  -> {c.function.name}({show}) [{status}{extra}, {tool_s:.2f}s]")
                 for wmsg in payload.get("warnings") or []:
                     print(f"     warning: {wmsg[:120]}")
-            content = json.dumps(payload, default=str)
+            content = json.dumps(payload, default=str, separators=(",", ":"))
             if len(content) > MAX_TOOL_RESULT_CHARS:
                 content = content[:MAX_TOOL_RESULT_CHARS] + '..."[truncated]"'
             messages.append({"role": "tool", "tool_call_id": c.id, "content": content})
